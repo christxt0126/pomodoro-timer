@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>番茄钟</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: linear-gradient(135deg, #ff6b6b 0%, #ee5a6f 100%);
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    padding: 20px;
+  }
+  body.break { background: linear-gradient(135deg, #4ecdc4 0%, #44a08d 100%); }
+  .app { width: 100%; max-width: 460px; }
+  .card {
+    background: rgba(255,255,255,0.12);
+    backdrop-filter: blur(10px);
+    border-radius: 20px;
+    padding: 32px;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.15);
+  }
+  h1 { text-align: center; font-size: 22px; margin-bottom: 8px; font-weight: 500; }
+  .mode { text-align: center; font-size: 14px; opacity: 0.85; margin-bottom: 24px; letter-spacing: 2px; }
+  .timer {
+    font-size: 88px;
+    font-weight: 200;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    margin: 16px 0 24px;
+    text-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  }
+  .controls { display: flex; gap: 12px; justify-content: center; margin-bottom: 28px; }
+  button {
+    background: rgba(255,255,255,0.2);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.3);
+    padding: 12px 24px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 15px;
+    font-weight: 500;
+    transition: all 0.2s;
+  }
+  button:hover { background: rgba(255,255,255,0.3); transform: translateY(-1px); }
+  button.primary { background: #fff; color: #ee5a6f; }
+  body.break button.primary { color: #44a08d; }
+  button.primary:hover { background: #fff; opacity: 0.9; }
+  .settings, .stats {
+    border-top: 1px solid rgba(255,255,255,0.15);
+    padding-top: 20px;
+    margin-top: 8px;
+  }
+  .settings h3, .stats h3 { font-size: 14px; opacity: 0.85; margin-bottom: 12px; letter-spacing: 1px; }
+  .row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 14px; }
+  .row label { opacity: 0.9; }
+  .row input {
+    width: 70px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(255,255,255,0.3);
+    background: rgba(255,255,255,0.15);
+    color: #fff;
+    text-align: center;
+    font-size: 14px;
+  }
+  .row input:focus { outline: none; border-color: #fff; }
+  .stats-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; text-align: center; }
+  .stat-item { background: rgba(255,255,255,0.1); border-radius: 10px; padding: 12px 8px; }
+  .stat-num { font-size: 24px; font-weight: 600; }
+  .stat-label { font-size: 12px; opacity: 0.8; margin-top: 4px; }
+  .reset-stats { display: block; margin: 12px auto 0; font-size: 12px; opacity: 0.7; background: none; border: none; cursor: pointer; text-decoration: underline; padding: 4px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="card">
+    <h1>🍅 番茄钟</h1>
+    <div class="mode" id="mode">专注中</div>
+    <div class="timer" id="timer">25:00</div>
+    <div class="controls">
+      <button id="startBtn" class="primary">开始</button>
+      <button id="resetBtn">重置</button>
+      <button id="skipBtn">跳过</button>
+    </div>
+
+    <div class="settings">
+      <h3>设置</h3>
+      <div class="row"><label>工作时长 (分钟)</label><input type="number" id="workMin" min="1" max="180" value="25"></div>
+      <div class="row"><label>休息时长 (分钟)</label><input type="number" id="breakMin" min="1" max="60" value="5"></div>
+      <div class="row"><label>声音提醒</label><input type="checkbox" id="soundOn" checked style="width:auto"></div>
+    </div>
+
+    <div class="stats">
+      <h3>统计</h3>
+      <div class="stats-grid">
+        <div class="stat-item"><div class="stat-num" id="todayCount">0</div><div class="stat-label">今日</div></div>
+        <div class="stat-item"><div class="stat-num" id="totalCount">0</div><div class="stat-label">累计</div></div>
+        <div class="stat-item"><div class="stat-num" id="totalMin">0</div><div class="stat-label">总分钟</div></div>
+      </div>
+      <button class="reset-stats" id="resetStatsBtn">清空统计</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const STORE_KEY = 'pomodoro-v1';
+
+const state = {
+  mode: 'work',        // 'work' | 'break'
+  remaining: 25 * 60,  // seconds
+  running: false,
+  intervalId: null,
+};
+
+const settings = {
+  workMin: 25,
+  breakMin: 5,
+  soundOn: true,
+};
+
+let stats = { history: {}, total: 0, totalMin: 0 };
+
+function load() {
+  try {
+    const data = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+    if (data.settings) Object.assign(settings, data.settings);
+    if (data.stats) stats = data.stats;
+  } catch (_) {}
+  $('workMin').value = settings.workMin;
+  $('breakMin').value = settings.breakMin;
+  $('soundOn').checked = settings.soundOn;
+  state.remaining = settings.workMin * 60;
+}
+
+function save() {
+  localStorage.setItem(STORE_KEY, JSON.stringify({ settings, stats }));
+}
+
+function todayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function render() {
+  const m = Math.floor(state.remaining / 60);
+  const s = state.remaining % 60;
+  const text = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  $('timer').textContent = text;
+  document.title = `${text} - ${state.mode === 'work' ? '专注中' : '休息中'}`;
+  $('mode').textContent = state.mode === 'work' ? '专注中' : '休息中';
+  $('startBtn').textContent = state.running ? '暂停' : '开始';
+  document.body.classList.toggle('break', state.mode === 'break');
+  $('todayCount').textContent = stats.history[todayKey()] || 0;
+  $('totalCount').textContent = stats.total;
+  $('totalMin').textContent = stats.totalMin;
+}
+
+function tick() {
+  state.remaining--;
+  if (state.remaining <= 0) {
+    finishSession();
+  }
+  render();
+}
+
+function start() {
+  if (state.running) {
+    stop();
+    return;
+  }
+  state.running = true;
+  state.intervalId = setInterval(tick, 1000);
+  render();
+}
+
+function stop() {
+  state.running = false;
+  clearInterval(state.intervalId);
+  render();
+}
+
+function reset() {
+  stop();
+  state.remaining = (state.mode === 'work' ? settings.workMin : settings.breakMin) * 60;
+  render();
+}
+
+function skip() {
+  stop();
+  switchMode();
+}
+
+function switchMode() {
+  state.mode = state.mode === 'work' ? 'break' : 'work';
+  state.remaining = (state.mode === 'work' ? settings.workMin : settings.breakMin) * 60;
+  render();
+}
+
+function finishSession() {
+  stop();
+  if (state.mode === 'work') {
+    const k = todayKey();
+    stats.history[k] = (stats.history[k] || 0) + 1;
+    stats.total++;
+    stats.totalMin += settings.workMin;
+    save();
+  }
+  beep();
+  notify(state.mode === 'work' ? '专注结束,该休息了 ☕' : '休息结束,继续加油 💪');
+  switchMode();
+}
+
+function beep() {
+  if (!settings.soundOn) return;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const playTone = (freq, start, dur) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = freq;
+      osc.type = 'sine';
+      gain.gain.setValueAtTime(0.001, ctx.currentTime + start);
+      gain.gain.exponentialRampToValueAtTime(0.4, ctx.currentTime + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + dur);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(ctx.currentTime + start);
+      osc.stop(ctx.currentTime + start + dur);
+    };
+    playTone(880, 0, 0.25);
+    playTone(660, 0.3, 0.25);
+    playTone(880, 0.6, 0.4);
+  } catch (_) {}
+}
+
+function notify(msg) {
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification('番茄钟', { body: msg });
+  }
+}
+
+$('startBtn').onclick = () => {
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
+  start();
+};
+$('resetBtn').onclick = reset;
+$('skipBtn').onclick = skip;
+
+$('workMin').onchange = e => {
+  const v = Math.max(1, Math.min(180, parseInt(e.target.value) || 25));
+  settings.workMin = v;
+  e.target.value = v;
+  if (state.mode === 'work' && !state.running) state.remaining = v * 60;
+  save();
+  render();
+};
+$('breakMin').onchange = e => {
+  const v = Math.max(1, Math.min(60, parseInt(e.target.value) || 5));
+  settings.breakMin = v;
+  e.target.value = v;
+  if (state.mode === 'break' && !state.running) state.remaining = v * 60;
+  save();
+  render();
+};
+$('soundOn').onchange = e => { settings.soundOn = e.target.checked; save(); };
+
+$('resetStatsBtn').onclick = () => {
+  if (confirm('确定清空所有统计数据吗?')) {
+    stats = { history: {}, total: 0, totalMin: 0 };
+    save();
+    render();
+  }
+};
+
+load();
+render();
+</script>
+</body>
+</html>
